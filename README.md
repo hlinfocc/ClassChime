@@ -94,7 +94,7 @@ ClassChime/
 ### 获取与运行
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/hlinfocc/ClassChime.git
 cd class_chime
 
 # 依赖（国内网络可使用镜像）
