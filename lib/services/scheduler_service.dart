@@ -3,6 +3,7 @@ import 'dart:async';
 import '../models/bell_event.dart';
 import '../models/timetable.dart';
 import '../utils/time_utils.dart';
+import 'app_clock.dart';
 
 typedef BellFireCallback = void Function(BellEvent event, {required bool catchUp});
 
@@ -21,7 +22,7 @@ class SchedulerService {
 
   void start() {
     _timer?.cancel();
-    _lastTick = DateTime.now();
+    _lastTick = AppClock.now();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
@@ -32,11 +33,11 @@ class SchedulerService {
 
   void reset() {
     _firedKeys.clear();
-    _lastTick = DateTime.now();
+    _lastTick = AppClock.now();
   }
 
   void _tick() {
-    final now = DateTime.now();
+    final now = AppClock.now();
     final last = _lastTick;
     _lastTick = now;
     if (last == null) return;

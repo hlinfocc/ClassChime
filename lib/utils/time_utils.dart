@@ -60,6 +60,35 @@ String addMinutes(String hm, int mins) {
   return '${format2(nh)}:${format2(nm)}';
 }
 
+/// 按标准作息推算第 [index] 节的标准上课时间。
+///
+/// 规则：上午第 1-4 节从 08:20 起，下午第 5-8 节从 14:00 起，
+/// 晚上第 9 节起从 19:00 起；每节 [duration] 分钟，
+/// 普通课间 10 分钟，第 2 节与第 3 节之间大课间 20 分钟。
+String standardLessonStart(int index, int duration) {
+  final idx = index.clamp(1, 12).toInt();
+  final per = duration.clamp(1, 600).toInt();
+  int baseIndex;
+  int baseStart;
+  if (idx <= 4) {
+    baseIndex = 1;
+    baseStart = 8 * 60 + 20;
+  } else if (idx <= 8) {
+    baseIndex = 5;
+    baseStart = 14 * 60;
+  } else {
+    baseIndex = 9;
+    baseStart = 19 * 60;
+  }
+  var total = baseStart;
+  for (var i = baseIndex; i < idx; i++) {
+    total += per;
+    total += i == 2 ? 20 : 10;
+  }
+  total %= 24 * 60;
+  return '${format2(total ~/ 60)}:${format2(total % 60)}';
+}
+
 /// 返回 [now] 之后最近的一个有效触发时刻（按周课表 + 单双周 + 跳过日），
 /// 最多向后查找 14 天。
 DateTime? nextOccurrence({

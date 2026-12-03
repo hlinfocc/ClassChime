@@ -238,6 +238,8 @@ class _SettingsPageState extends State<SettingsPage> {
     return SingleChildScrollView(
       child: Column(
         children: [
+          _TimeSyncCard(state: state),
+          const SizedBox(height: 14),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -506,6 +508,7 @@ class _SettingsPageState extends State<SettingsPage> {
       builder: (_) => LessonEditorDialog(
         initialWeekday: weekday,
         defaultDuration: timetable.defaultDuration,
+        existingLessons: timetable.lessonsOfDay(weekday),
       ),
     );
     if (lesson == null) return;
@@ -1555,6 +1558,157 @@ class _InfoRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+class _TimeSyncCard extends StatelessWidget {
+  const _TimeSyncCard({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final result = state.lastTimeSync;
+    return _PreferenceCard(
+      title: '时间同步',
+      icon: Icons.sync_rounded,
+      children: [
+        _SwitchRow(
+          title: 'NTP 时间同步',
+          subtitle: '启动时通过 NTP 获取时间，与本地不一致则改用 NTP 时间',
+          value: state.timeSyncEnabled,
+          onChanged: (value) => state.setTimeSyncEnabled(value),
+        ),
+        if (state.timeSyncEnabled)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'NTP 服务器地址',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _NtpServerEditor(
+                  initialValue: state.ntpServer,
+                  onSave: (value) => state.setNtpServer(value),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => state.syncTimeNow(),
+                      icon: const Icon(Icons.public_rounded, size: 16),
+                      label: const Text('立即同步'),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        result == null ? '尚未同步' : result.message,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: result == null
+                              ? AppColors.textFaint
+                              : (result.success
+                                  ? (result.applied
+                                      ? AppColors.warning
+                                      : AppColors.success)
+                                  : AppColors.danger),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  '仅用于本程序的打铃与显示，不修改 Windows 系统时间。',
+                  style: TextStyle(fontSize: 11, color: AppColors.textFaint),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _NtpServerEditor extends StatefulWidget {
+  const _NtpServerEditor({required this.initialValue, required this.onSave});
+
+  final String initialValue;
+  final ValueChanged<String> onSave;
+
+  @override
+  State<_NtpServerEditor> createState() => _NtpServerEditorState();
+}
+
+class _NtpServerEditorState extends State<_NtpServerEditor> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void didUpdateWidget(covariant _NtpServerEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialValue != widget.initialValue &&
+        _controller.text != widget.initialValue) {
+      _controller.text = widget.initialValue;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: const Color(0xFFF6F8FD),
+              isDense: true,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              hintText: '如 ntp.aliyun.com',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE3E9F4)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE3E9F4)),
+              ),
+            ),
+            onSubmitted: (value) {
+              final text = value.trim();
+              if (text.isNotEmpty) widget.onSave(text);
+            },
+          ),
+        ),
+        const SizedBox(width: 10),
+        OutlinedButton(
+          onPressed: () {
+            final text = _controller.text.trim();
+            if (text.isNotEmpty) widget.onSave(text);
+          },
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }

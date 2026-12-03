@@ -11,6 +11,7 @@ class LessonEditorDialog extends StatefulWidget {
     this.initial,
     this.initialWeekday,
     this.defaultDuration = 40,
+    this.existingLessons = const [],
   });
 
   final Lesson? initial;
@@ -18,6 +19,9 @@ class LessonEditorDialog extends StatefulWidget {
   /// 新增课程时预设的星期（1=周一 ... 7=周日），null 则用当天
   final int? initialWeekday;
   final int defaultDuration;
+
+  /// 新增课程时，同一天已有的课程，用于自动推断下一节次与上课时间
+  final List<Lesson> existingLessons;
 
   @override
   State<LessonEditorDialog> createState() => _LessonEditorDialogState();
@@ -39,8 +43,6 @@ class _LessonEditorDialogState extends State<LessonEditorDialog> {
     super.initState();
     final initial = widget.initial;
     _weekday = initial?.weekday ?? widget.initialWeekday ?? DateTime.now().weekday;
-    _index = initial?.index ?? 1;
-    _startTime = initial?.startTime ?? '08:20';
     _parity = initial?.parity ?? WeekParity.both;
     _nameController = TextEditingController(text: initial?.name ?? '');
     _useCustomDuration = initial?.duration != null;
@@ -50,6 +52,41 @@ class _LessonEditorDialogState extends State<LessonEditorDialog> {
     _upMessageController = TextEditingController(text: initial?.upMessage ?? '');
     _downMessageController =
         TextEditingController(text: initial?.downMessage ?? '');
+    if (initial != null) {
+      _index = initial.index;
+      _startTime = initial.startTime;
+    } else {
+      final slot = _inferNextSlot();
+      _index = slot.index;
+      _startTime = slot.startTime;
+    }
+  }
+
+  /// 新增课程时，根据同一天已有课程推断下一个节次与上课时间。
+  ({int index, String startTime}) _inferNextSlot() {
+    final sameDay = widget.existingLessons;
+    var index = 1;
+    if (sameDay.isNotEmpty) {
+      final maxIndex =
+          sameDay.map((l) => l.index).reduce((a, b) => a > b ? a : b);
+      index = (maxIndex + 1).clamp(1, 12).toInt();
+    }
+    return (index: index, startTime: _suggestStartFor(index));
+  }
+
+  /// 推算第 [index] 节的建议上课时间：时段首节用标准起始时间，
+  /// 其余接续前一节下课时间并加上课间（第 2 节后为 20 分钟，其余 10 分钟）。
+  String _suggestStartFor(int index) {
+    if (index == 1 || index == 5 || index == 9) {
+      return standardLessonStart(index, widget.defaultDuration);
+    }
+    for (final lesson in widget.existingLessons) {
+      if (lesson.index == index - 1) {
+        final gap = (index - 1) == 2 ? 20 : 10;
+        return addMinutes(lesson.endTime(widget.defaultDuration), gap);
+      }
+    }
+    return standardLessonStart(index, widget.defaultDuration);
   }
 
   @override
@@ -186,7 +223,15 @@ class _LessonEditorDialogState extends State<LessonEditorDialog> {
                                 child: Text('第 $i 节'),
                               ),
                           ],
-                          onChanged: (v) => setState(() => _index = v ?? 1),
+                          onChanged: (v) {
+                            final next = v ?? 1;
+                            setState(() {
+                              _index = next;
+                              if (widget.initial == null) {
+                                _startTime = _suggestStartFor(next);
+                              }
+                            });
+                          },
                         ),
                       ),
                     ),

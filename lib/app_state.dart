@@ -2,16 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../models/bell_event.dart';
-import '../models/lesson.dart';
-import '../models/timetable.dart';
-import '../services/notify_service.dart';
-import '../services/scheduler_service.dart';
-import '../services/app_logger.dart';
-import '../services/startup_service.dart';
-import '../services/storage_service.dart';
-import '../services/tts_service.dart';
-import '../utils/time_utils.dart';
+import 'models/bell_event.dart';
+import 'models/lesson.dart';
+import 'models/timetable.dart';
+import 'services/app_clock.dart';
+import 'services/notify_service.dart';
+import 'services/ntp_service.dart';
+import 'services/scheduler_service.dart';
+import 'services/app_logger.dart';
+import 'services/startup_service.dart';
+import 'services/storage_service.dart';
+import 'services/tts_service.dart';
+import 'utils/time_utils.dart';
 
 /// 全局状态：当前课表、运行状态、下一次铃声与业务操作。
 class AppState extends ChangeNotifier {
@@ -27,9 +29,12 @@ class AppState extends ChangeNotifier {
   bool _bellEnabled = true;
   bool _soundEnabled = true;
   bool _launchAtStartupEnabled = false;
+  bool _timeSyncEnabled = false;
+  String _ntpServer = 'ntp.aliyun.com';
+  TimeSyncResult? _lastTimeSync;
   final Set<String> _holidays = <String>{};
 
-  DateTime _now = DateTime.now();
+  DateTime _now = AppClock.now();
   Timer? _clockTimer;
 
   BellEvent? _lastFiredEvent;
@@ -43,6 +48,9 @@ class AppState extends ChangeNotifier {
   bool get bellEnabled => _bellEnabled;
   bool get soundEnabled => _soundEnabled;
   bool get launchAtStartupEnabled => _launchAtStartupEnabled;
+  bool get timeSyncEnabled => _timeSyncEnabled;
+  String get ntpServer => _ntpServer;
+  TimeSyncResult? get lastTimeSync => _lastTimeSync;
   Set<String> get holidays => Set.unmodifiable(_holidays);
   DateTime get now => _now;
   BellEvent? get lastFiredEvent => _lastFiredEvent;
@@ -67,27 +75,35 @@ class AppState extends ChangeNotifier {
 
   /// 今日（按当前星期 + 单双周）应触发的所有铃声
   List<BellEvent> get currentEvents =>
-      currentTimetable?.eventsOf(DateTime.now()) ?? const [];
+      currentTimetable?.eventsOf(AppClock.now()) ?? const [];
 
   Future<void> init() async {
     _timetables = _storage.loadTimetables();
     _skipWeekend = _storage.getBool('skipWeekend', fallback: true);
     _bellEnabled = _storage.getBool('bellEnabled', fallback: true);
     _soundEnabled = _storage.getBool('soundEnabled', fallback: true);
+    _timeSyncEnabled = _storage.getBool('timeSyncEnabled', fallback: false);
+    _ntpServer = _storage.getString('ntpServer', fallback: 'ntp.aliyun.com');
     _holidays.addAll(_storage.getStringList('holidays'));
     _launchAtStartupEnabled = await StartupService.isEnabled();
 
     final stored = _storage.currentTimetableId;
     _currentTimetableId = _resolveCurrentId(stored);
 
+    // 启动时按需做 NTP 时间同步（失败不影响启动）。
+    if (_timeSyncEnabled) {
+      await syncTimeNow();
+    }
+    _now = AppClock.now();
+
     _scheduler.timetableProvider = () => currentTimetable;
     _scheduler.isRunning = () => _running;
-    _scheduler.shouldSkipToday = () => shouldSkipDate(DateTime.now());
+    _scheduler.shouldSkipToday = () => shouldSkipDate(AppClock.now());
     _scheduler.onFire = _handleFire;
 
     _clockTimer?.cancel();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _now = DateTime.now();
+      _now = AppClock.now();
       if (_now.second % 30 == 0) {
         AppLogger.log(
           'heartbeat',
@@ -172,6 +188,40 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
+  // 时间同步（NTP）
+  // ---------------------------------------------------------------------------
+
+  Future<void> setTimeSyncEnabled(bool value) async {
+    _timeSyncEnabled = value;
+    await _storage.setBool('timeSyncEnabled', value);
+    if (value) {
+      await syncTimeNow();
+    } else {
+      AppClock.reset();
+      _lastTimeSync = null;
+      _now = AppClock.now();
+      notifyListeners();
+    }
+  }
+
+  Future<void> setNtpServer(String value) async {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty || trimmed == _ntpServer) return;
+    _ntpServer = trimmed;
+    await _storage.setString('ntpServer', trimmed);
+    notifyListeners();
+  }
+
+  /// 立即按当前 NTP 服务器同步一次，结果写入 [lastTimeSync]。
+  Future<TimeSyncResult> syncTimeNow() async {
+    final result = await TimeSyncService.sync(_ntpServer);
+    _lastTimeSync = result;
+    _now = AppClock.now();
+    notifyListeners();
+    return result;
+  }
+
+  // ---------------------------------------------------------------------------
   // 课表管理
   // ---------------------------------------------------------------------------
 
@@ -184,7 +234,7 @@ class AppState extends ChangeNotifier {
 
   Future<Timetable> addTimetable(String name) async {
     final timetable = Timetable(
-      id: 'tb-${DateTime.now().microsecondsSinceEpoch}',
+      id: 'tb-${AppClock.now().microsecondsSinceEpoch}',
       name: name.trim().isEmpty ? '新课表' : name.trim(),
       lessons: <Lesson>[],
       isDefault: _timetables.isEmpty,
@@ -203,7 +253,7 @@ class AppState extends ChangeNotifier {
   }
 
   DateTime _mondayOfThisWeek() {
-    final now = DateTime.now();
+    final now = AppClock.now();
     return DateTime(now.year, now.month, now.day)
         .subtract(Duration(days: now.weekday - 1));
   }
@@ -329,7 +379,7 @@ class AppState extends ChangeNotifier {
     if (timetable == null) return null;
     return nextOccurrence(
       timetable: timetable,
-      now: DateTime.now(),
+      now: AppClock.now(),
       skipWeekend: _skipWeekend,
       skippedDates: _holidays,
     );
@@ -350,17 +400,17 @@ class AppState extends ChangeNotifier {
   Duration? get timeToNext {
     final at = nextFireAt;
     if (at == null) return null;
-    final remain = at.difference(DateTime.now());
+    final remain = at.difference(AppClock.now());
     return remain.isNegative ? Duration.zero : remain;
   }
 
-  bool get isTodaySkipped => shouldSkipDate(DateTime.now());
+  bool get isTodaySkipped => shouldSkipDate(AppClock.now());
 
   // ---------------------------------------------------------------------------
 
   Future<void> _handleFire(BellEvent event, {required bool catchUp}) async {
     _lastFiredEvent = event;
-    _lastFiredAt = DateTime.now();
+    _lastFiredAt = AppClock.now();
     _lastFiredWasCatchUp = catchUp;
     notifyListeners();
 

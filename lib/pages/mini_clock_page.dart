@@ -6,6 +6,7 @@ import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../app_state.dart';
+import '../services/app_clock.dart';
 import '../utils/time_utils.dart';
 
 /// 迷你置顶时钟：140x60 无边框窗口，可拖动，双击还原主界面。
@@ -20,7 +21,7 @@ class _MiniClockPageState extends State<MiniClockPage> {
   static const Size _miniSize = Size(140, 60);
 
   Timer? _timer;
-  DateTime _now = DateTime.now();
+  DateTime _now = AppClock.now();
   Size? _originalSize;
   Offset? _originalPosition;
   bool _restoring = false;
@@ -30,7 +31,7 @@ class _MiniClockPageState extends State<MiniClockPage> {
     super.initState();
     _applyMiniWindow();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted) setState(() => _now = AppClock.now());
     });
   }
 
